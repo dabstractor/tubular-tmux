@@ -399,11 +399,24 @@ tmux set-option -g window-active-style "$active_style_tmpl"
 [ "$active_extra_bold" = "1" ] && active_border_bg="$active_color" || active_border_bg="$bg_max"
 [ "$active_extra_bold" = "1" ] && zoom_border_bg="$zoom_color" || zoom_border_bg="$bg_max"
 
+pane_border_fg="#{?client_prefix,$bg_min,$neutral_hidden}"
+active_pane_border_fg="#{?client_prefix,$prefix_color,#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_color}}}"
+
 tmux set-option -g pane-border-lines "$normal_border_lines"
-tmux set-option -g pane-border-style "fg=#{?client_prefix,$bg_min,$neutral_hidden},bg=$normal_border_bg"
+tmux set-option -g pane-border-style "fg=$pane_border_fg,bg=$normal_border_bg"
 # Active pane border is evaluated in the pane's own context, so pane_in_mode
 # and window_zoomed_flag are direct here (no window-list scan needed).
-tmux set-option -g pane-active-border-style "fg=#{?client_prefix,$prefix_color,#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_color}}},bg=#{?client_prefix,$prefix_border_bg,#{?pane_in_mode,$copy_border_bg,#{?window_zoomed_flag,$zoom_border_bg,$active_border_bg}}}"
+tmux set-option -g pane-active-border-style "fg=$active_pane_border_fg,bg=#{?client_prefix,$prefix_border_bg,#{?pane_in_mode,$copy_border_bg,#{?window_zoomed_flag,$zoom_border_bg,$active_border_bg}}}"
+# Reverse an active title only when this mode fills (extra-bolds) its border.
+# Thin active borders and all inactive borders keep their original colors.
+# Zoom follows active_extra_bold, just as the border background above does.
+[ "$prefix_extra_bold" = "1" ] && prefix_title_reverse="1" || prefix_title_reverse="0"
+[ "$copy_extra_bold" = "1" ] && copy_title_reverse="1" || copy_title_reverse="0"
+[ "$active_extra_bold" = "1" ] && active_title_reverse="1" || active_title_reverse="0"
+active_pane_title_reverse="#{?client_prefix,$prefix_title_reverse,#{?pane_in_mode,$copy_title_reverse,$active_title_reverse}}"
+pane_title_reverse="#{?pane_active,$active_pane_title_reverse,0}"
+active_pane_title_style="#[fg=$active_pane_border_fg]#[bg=$bg_max]"
+tmux set-window-option -g pane-border-format "#{?pane_active,$active_pane_title_style,}#{?$pane_title_reverse,#[reverse],}#{pane_title}#[default]"
 
 # ---------------------------------------------------------------------------
 # Inactive-window icon selector (pure tmux glyph lookup)
