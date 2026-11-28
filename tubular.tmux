@@ -352,7 +352,9 @@ tmux set-option -g message-style "fg=$bg,bg=$active_color,align=centre"
 tmux set-option -g message-command-style "fg=$bg,bg=$active_color,align=centre"
 
 tmux set-window-option -g clock-mode-colour "$active_color"
-tmux set-window-option -g mode-style "fg=$fg,bg=$copy_color,bold"
+# The position indicator and selection inherit mode-style by default; use the
+# same dark-on-copy contrast as the status header, not the normal pane text fg.
+tmux set-window-option -g mode-style "fg=$copy_fg,bg=$copy_color,bold"
 
 # Pane interiors: foreground is always themed (dimmer on inactive panes).
 # The background depends on @tubular_pane_bg:
@@ -416,7 +418,26 @@ tmux set-option -g pane-active-border-style "fg=$active_pane_border_fg,bg=#{?cli
 active_pane_title_reverse="#{?client_prefix,$prefix_title_reverse,#{?pane_in_mode,$copy_title_reverse,$active_title_reverse}}"
 pane_title_reverse="#{?pane_active,$active_pane_title_reverse,0}"
 active_pane_title_style="#[fg=$active_pane_border_fg]#[bg=$bg_max]"
-tmux set-window-option -g pane-border-format "#{?pane_active,$active_pane_title_style,}#{?$pane_title_reverse,#[reverse],}#{pane_title}#[default]"
+
+# YOU OWN THE TEXT here too: preserve the native/user pane-border-format and
+# inject styling around its title tokens only (#{pane_title} or #T). Keep the
+# original and rendered copies so reloads neither stack wrappers nor hide a
+# format the user changed after the previous load.
+current_pane_border_format=$(tmux show-options -wgqv pane-border-format)
+rendered_pane_border_format=$(get_tmux_option "@_tubular_pane_border_format_rendered" "")
+if __tubular_is_set "@_tubular_pane_border_format" &&
+   [ "$current_pane_border_format" = "$rendered_pane_border_format" ]; then
+  pane_border_format=$(tmux show-option -gqv "@_tubular_pane_border_format")
+else
+  pane_border_format="$current_pane_border_format"
+  tmux set-option -g @_tubular_pane_border_format "$pane_border_format"
+fi
+pane_title_token='#{pane_title}'
+styled_pane_title="#{?pane_active,$active_pane_title_style,}#{?$pane_title_reverse,#[reverse],}$pane_title_token#[default]"
+pane_border_format="${pane_border_format//$pane_title_token/$styled_pane_title}"
+pane_border_format="${pane_border_format//#T/$styled_pane_title}"
+tmux set-window-option -g pane-border-format "$pane_border_format"
+tmux set-option -g @_tubular_pane_border_format_rendered "$pane_border_format"
 
 # ---------------------------------------------------------------------------
 # Inactive-window icon selector (pure tmux glyph lookup)
