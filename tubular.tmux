@@ -2,11 +2,11 @@
 # Tubular TMux - A stylish statusline plugin
 #
 # Architecture: everything in the render path is a tmux format string that
-# reads live server state (client_prefix, pane_in_mode, window_flags) on every
+# reads live server state (client_key_table, pane_in_mode, window_flags) on every
 # redraw. No shell runs at render time, no state is cached in options, so the
 # bar and borders can never disagree with the actual mode.
 #
-# The only imperative pieces are two key bindings that force a full client
+# Prefix bindings force a full client
 # repaint (refresh-client) on prefix entry/exit, because tmux redraws the
 # status line on its own when the key table changes but never repaints pane
 # borders.
@@ -52,7 +52,7 @@ __tubular_tok_names=(
   prefix copy zoom active
   bg bg_max bg_min fg fg_active fg_focus
   neutral_visible neutral_hidden
-  zoom_indicator
+  zoom_indicator prefix_name prefix_key
 )
 # Static color tokens point at the RESOLVED internal copies (@_tubular_*),
 # not the user input options: input options are unset when the palette comes
@@ -66,6 +66,7 @@ __tubular_tok_values=(
   '#{@_tubular_fg}'             '#{@_tubular_fg_active}'       '#{@_tubular_fg_focus}'
   '#{@_tubular_neutral_visible}' '#{@_tubular_neutral_hidden}'
   '#{?window_zoomed_flag,#{@tubular_zoom_indicator},}'
+  '#{E:@tubular_prefix_name}' '#{E:@tubular_active_prefix_key}'
 )
 __tubular_expand_tokens() {
   local s="$1" i name val pat
@@ -276,11 +277,11 @@ any_mode="#{?client_prefix,1,#{?$copy_live,1,#{?$zoom_live,1,}}}"
 # Current-window pill: inverted in any mode (dark pill, mode-colored text),
 # accent-colored pill with dark text in normal mode.
 pill_bg="#{?$any_mode,$bg,$active_color}"
-pill_fg="#{?$any_mode,#{?client_prefix,$prefix_color,#{?$copy_live,$copy_color,$zoom_color}},$bg_max}"
+pill_fg="#{?$any_mode,#{E:@tubular_mode_bg},$bg_max}"
 
 # Indicator icon on inactive tabs: dim in normal mode (zoom-colored if that
 # particular window is zoomed), mode fg otherwise.
-icon_fg="#{?client_prefix,$prefix_fg,#{?$copy_live,$copy_fg,#{?$zoom_live,$zoom_fg,#{?window_zoomed_flag,$zoom_color,$neutral_hidden}}}}"
+icon_fg="#{?$any_mode,#{E:@tubular_mode_fg},#{?window_zoomed_flag,$zoom_color,$neutral_hidden}}"
 
 # Foreground for an activity/bell tab and the bell glyph: bright (@_tubular_fg,
 # the resolved palette) on the dark NORMAL bar so the alert reads, but the dark
@@ -396,26 +397,24 @@ tmux set-option -g window-active-style "$active_style_tmpl"
 # extra_bold=1 paints the border background with the border color (a thick
 # solid band); otherwise the background stays dark. Baked here at load time.
 [ "$normal_extra_bold" = "1" ] && normal_border_bg="$neutral_hidden" || normal_border_bg="$bg_max"
-[ "$prefix_extra_bold" = "1" ] && prefix_border_bg="$prefix_color" || prefix_border_bg="$bg_max"
+[ "$prefix_extra_bold" = "1" ] && prefix_border_bg="$prefix_bg_live" || prefix_border_bg="$bg_max"
 [ "$copy_extra_bold" = "1" ] && copy_border_bg="$copy_color" || copy_border_bg="$bg_max"
 [ "$active_extra_bold" = "1" ] && active_border_bg="$active_color" || active_border_bg="$bg_max"
 [ "$active_extra_bold" = "1" ] && zoom_border_bg="$zoom_color" || zoom_border_bg="$bg_max"
 
-pane_border_fg="#{?client_prefix,$bg_min,$neutral_hidden}"
-active_pane_border_fg="#{?client_prefix,$prefix_color,#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_color}}}"
+pane_border_fg="#{?$prefix_live,$bg_min,$neutral_hidden}"
+border_fg="#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_color}}"
+border_bg="#{?pane_in_mode,$copy_border_bg,#{?window_zoomed_flag,$zoom_border_bg,$active_border_bg}}"
+border_fill="#{?pane_in_mode,$copy_extra_bold,$active_extra_bold}"
+
 
 tmux set-option -g pane-border-lines "$normal_border_lines"
 tmux set-option -g pane-border-style "fg=$pane_border_fg,bg=$normal_border_bg"
 # Active pane border is evaluated in the pane's own context, so pane_in_mode
 # and window_zoomed_flag are direct here (no window-list scan needed).
-tmux set-option -g pane-active-border-style "fg=$active_pane_border_fg,bg=#{?client_prefix,$prefix_border_bg,#{?pane_in_mode,$copy_border_bg,#{?window_zoomed_flag,$zoom_border_bg,$active_border_bg}}}"
+tmux set-option -g pane-active-border-style "fg=$active_pane_border_fg,bg=$active_pane_border_bg"
 # Reverse an active title only when this mode fills (extra-bolds) its border.
-# Thin active borders and all inactive borders keep their original colors.
-# Zoom follows active_extra_bold, just as the border background above does.
-[ "$prefix_extra_bold" = "1" ] && prefix_title_reverse="1" || prefix_title_reverse="0"
-[ "$copy_extra_bold" = "1" ] && copy_title_reverse="1" || copy_title_reverse="0"
-[ "$active_extra_bold" = "1" ] && active_title_reverse="1" || active_title_reverse="0"
-active_pane_title_reverse="#{?client_prefix,$prefix_title_reverse,#{?pane_in_mode,$copy_title_reverse,$active_title_reverse}}"
+active_pane_title_reverse="#{?$prefix_live,$prefix_extra_bold,$border_fill}"
 pane_title_reverse="#{?pane_active,$active_pane_title_reverse,0}"
 active_pane_title_style="#[fg=$active_pane_border_fg]#[bg=$bg_max]"
 
@@ -446,7 +445,7 @@ tmux set-option -g @_tubular_pane_border_format_rendered "$pane_border_format"
 # (when more than 1 pane). Strip the first N-1 icons, take the next one.
 window_icon_chain='#{?#{==:#{window_index},1},#{=1:#{@tubular_window_icons}},#{?#{==:#{window_index},2},#{=1:#{s/#{=1:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},3},#{=1:#{s/#{=2:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},4},#{=1:#{s/#{=3:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},5},#{=1:#{s/#{=4:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},6},#{=1:#{s/#{=5:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},7},#{=1:#{s/#{=6:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},8},#{=1:#{s/#{=7:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},9},#{=1:#{s/#{=8:#{@tubular_window_icons}}//:#{@tubular_window_icons}}},#{?#{==:#{window_index},0},#{=1:#{s/#{=9:#{@tubular_window_icons}}//:#{@tubular_window_icons}}}, }}}}}}}}}}'
 pane_icon_chain='#{?#{==:#{window_panes},1},#{=1:#{@tubular_pane_icons}},#{?#{==:#{window_panes},2},#{=1:#{s/#{=1:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},3},#{=1:#{s/#{=2:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},4},#{=1:#{s/#{=3:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},5},#{=1:#{s/#{=4:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},6},#{=1:#{s/#{=5:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},7},#{=1:#{s/#{=6:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},8},#{=1:#{s/#{=7:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},9},#{=1:#{s/#{=8:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}},#{?#{==:#{window_panes},0},#{=1:#{s/#{=9:#{@tubular_pane_icons}}//:#{@tubular_pane_icons}}}, }}}}}}}}}}'
-icon_selector="#{?window_bell_flag,$bell_icon,#{?client_prefix,$window_icon_chain,#{?#{>:#{window_panes},1},$pane_icon_chain, }}}"
+icon_selector="#{?window_bell_flag,$bell_icon,#{?$prefix_live,$window_icon_chain,#{?#{>:#{window_panes},1},$pane_icon_chain, }}}"
 
 # ---------------------------------------------------------------------------
 # Status Line Content — YOU OWN THE TEXT
@@ -500,18 +499,8 @@ tmux set-hook -gu pane-mode-changed 2>/dev/null
 # ---------------------------------------------------------------------------
 # Prefix Handling
 # ---------------------------------------------------------------------------
-# tmux never repaints pane borders when the prefix state changes, and native
-# prefix handling preempts root-table bindings, so we own the key entirely:
-# prefix is set to None and the key switches tables by hand, then forces a
-# repaint. `Any` catches every key with no binding in the prefix table (Escape,
-# stray keys, ...) and repaints AFTER the table has reset - this is what
-# un-sticks the border. Both are pure tmux commands: no shell, fully sync.
-#
-# REQUIRED: set @tubular_prefix_key to your tmux prefix (e.g. "C-Space", "C-b").
-# It must match the `prefix` you set in tmux, since the plugin takes that key
-# over. Auto-detecting it isn't reliable: once the plugin sets prefix to None,
-# a reload can no longer read the original key back.
-prefix_key=$(get_tmux_option "@tubular_prefix_key" "")
+__tubular_bind_prefixes || exit 1
+
 # Re-apply the mode-reactive window-active-style on copy/zoom changes. It
 # caches its format at set-time (no re-eval on redraw), so the option must be
 # re-set when the mode flips: pane-mode-changed covers copy, window-layout-changed
@@ -520,8 +509,3 @@ prefix_key=$(get_tmux_option "@tubular_prefix_key" "")
 # Pure tmux, no shell at render.
 tmux set-hook -g pane-mode-changed "set-option -g window-active-style \"$active_style_tmpl\""
 tmux set-hook -g window-layout-changed "set-option -g window-active-style \"$active_style_tmpl\""
-if [ -n "$prefix_key" ]; then
-  tmux set-option -g prefix None
-  tmux bind-key -n "$prefix_key" 'switch-client -T prefix ; refresh-client'
-  tmux bind-key -T prefix Any 'refresh-client'
-fi
