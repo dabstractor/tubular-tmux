@@ -592,18 +592,28 @@ override. Prefix/table overrides sit above copy > zoom > normal.
 
 #### Automatic pane tints
 
-Instead of setting pane backgrounds by hand, blend `@tubular_bg` toward each
-mode's border color. Tubular mixes RGB channels once at load time. The global
-switch defaults to `off`; each mode or table style can opt in or out separately.
+To give the focused pane a hint of its border color, add one line before
+loading Tubular and reload tmux:
 
 ```tmux
 set -g @tubular_pane_tint on
-set -g @tubular_pane_tint_percent 4  # default 4; 0 = base, 100 = border
-set -g @tubular_normal_pane_tint off  # keep the resting background unchanged
-set -g @tubular_tables 'resize-repeat:resize quit'
-set -g @tubular_resize_color '#ffa066'  # also supplies the resize tint
-set -g @tubular_quit_pane_tint off      # keep the underlying pane background
 ```
+
+The default blend is 96% theme background (`@tubular_bg`) and 4% border.
+It works on light and dark themes without a separate switch. For example,
+a blue `#0066cc` border tints white to `#f5f9fd`. Text colors don't change;
+leave `*_pane_fg` unset to follow the theme when switching light and dark.
+
+Optional adjustments:
+
+```tmux
+set -g @tubular_pane_tint_percent 6  # stronger; 0 = base, 100 = border
+set -g @tubular_normal_pane_tint off  # keep the resting background unchanged
+set -g @tubular_resize_pane_tint off  # skip resize-repeat:resize only
+```
+
+Tinting defaults to `off`. To tint only one table, leave it off globally and
+set that style's switch to `on`, e.g. `set -g @tubular_resize_pane_tint on`.
 
 Use `@tubular_<style>_pane_tint` with `normal` (active border), `copy`, `zoom`,
 `prefix`, or a registered style name. Each switch inherits the global setting.
@@ -611,6 +621,8 @@ Manual `*_pane_bg` colors, including an inherited `@tubular_prefix_pane_bg`,
 take precedence; unset them with `set -gu` when switching to automatic tints.
 Both colors must be `#RRGGBB`; otherwise the usual untinted defaults apply.
 Client-specific `@tubular_state_color` doesn't affect shared pane backgrounds.
+
+#### Pane updates and transparency
 
 `window-active-style` is cached. Tubular re-applies its template on mode
 and layout changes and when the set of held tables changes. While a registered
