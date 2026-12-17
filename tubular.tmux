@@ -185,23 +185,43 @@ prefix_fg=$(get_tmux_option "@tubular_prefix_status_fg" "$prefix_fg")
 zoom_fg=$(get_tmux_option "@tubular_zoom_fg" "$bg")
 copy_fg=$(get_tmux_option "@tubular_copy_fg" "$bg")
 
-# Per-mode PANE interior colors. The focused pane recolors in each mode
-# (normal / copy / prefix / zoom). Distinct from the
-# status-bar mode colors above: @tubular_*_color / @tubular_*_fg paint the BAR;
-# these paint the pane you read on. Defaults preserve the built-in look; set any
-# pair to override.
-#   normal -> @tubular_bg / @tubular_fg
-#   copy   -> the theme's copy_pane_bg (a subtle dim: bg_max nudged down) /
-#             @tubular_fg_focus (brighter)
-#   zoom   -> @tubular_bg / @tubular_fg
-# Prefix/table overrides are opt-in, per channel, over the current mode.
+# Derive pane backgrounds once at load time, never from a previous tint.
+# Explicit pane colors (including inherited prefix colors) take priority.
+pane_tint=$(get_tmux_option @tubular_pane_tint off)
+tint_percent=$(get_tmux_option @tubular_pane_tint_percent 4)
+if [[ ! $tint_percent =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
+  tmux display-message 'tubular: @tubular_pane_tint_percent must be 0-100; using 4'
+  tint_percent=4
+fi
+
+__tubular_pane_background() {
+  local style=$1 accent=$2 fallback=$3 inherited=${4-} manual enabled i base target
+  manual=$(get_tmux_option "@tubular_${style}_pane_bg" "$inherited")
+  if [[ -n $manual ]]; then
+    printf '%s' "$manual"
+    return
+  fi
+  enabled=$(get_tmux_option "@tubular_${style}_pane_tint" "$pane_tint")
+  if [[ $enabled != on || ! $bg =~ ^#[[:xdigit:]]{6}$ || ! $accent =~ ^#[[:xdigit:]]{6}$ ]]; then
+    printf '%s' "$fallback"
+    return
+  fi
+  printf '#'
+  for i in 1 3 5; do
+    base=$((16#${bg:i:2}))
+    target=$((16#${accent:i:2}))
+    printf '%02x' "$(( (base * (100 - tint_percent) + target * tint_percent + 50) / 100 ))"
+  done
+}
+
+# Prefix/table overrides layer over the active mode, independently per channel.
 prefix_pane_bg=$(get_tmux_option "@tubular_prefix_pane_bg" "")
 prefix_pane_fg=$(get_tmux_option "@tubular_prefix_pane_fg" "")
-copy_pane_bg=$(get_tmux_option "@tubular_copy_pane_bg" "$th_copy_pane_bg")
+copy_pane_bg=$(__tubular_pane_background copy "$copy_color" "$th_copy_pane_bg")
 copy_pane_fg=$(get_tmux_option "@tubular_copy_pane_fg" "$fg_focus")
-normal_pane_bg=$(get_tmux_option "@tubular_normal_pane_bg" "$bg")
+normal_pane_bg=$(__tubular_pane_background normal "$active_color" "$bg")
 normal_pane_fg=$(get_tmux_option "@tubular_normal_pane_fg" "$fg")
-zoom_pane_bg=$(get_tmux_option "@tubular_zoom_pane_bg" "$bg")
+zoom_pane_bg=$(__tubular_pane_background zoom "$zoom_color" "$bg")
 zoom_pane_fg=$(get_tmux_option "@tubular_zoom_pane_fg" "$fg")
 
 # === Pane background ===

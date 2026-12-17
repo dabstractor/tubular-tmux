@@ -126,6 +126,66 @@ class Surfaces(unittest.TestCase):
         self.assertNotIn('bg=', self.fmt())
         self.assertTrue(self.fmt().endswith('fg=yellow'))
 
+    def test_automatic_tints(self):
+        self.tm('set', '-g', '@tubular_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_pane_tint_percent', '25', ';',
+                'set', '-g', '@tubular_bg', '#102030', ';',
+                'set', '-g', '@tubular_active_color', '#502010', ';',
+                'set', '-g', '@tubular_copy_color', '#ff0080', ';',
+                'set', '-g', '@tubular_prefix_C-w', 'move #00A0f0 white', ';',
+                'set', '-g', '@tubular_size_color', '#ffffff', ';',
+                'set', '-g', '@tubular_size_pane_tint', 'off', ';',
+                'set', '-gu', '@tubular_normal_pane_bg', ';',
+                'set', '-gu', '@tubular_copy_pane_bg', ';',
+                'set', '-gu', '@tubular_move_pane_bg', ';',
+                'set', '-gu', '@tubular_size_pane_bg')
+        self.reload()
+        self.assertTrue(self.fmt().endswith('bg=#202028'))
+        self.press(b'\x17')
+        self.assertTrue(self.fmt().endswith('fg=yellow,bg=#0c4060'))
+        self.press(b'r')
+        self.assertTrue(self.fmt().endswith('bg=#202028,fg=red'))
+        self.press(b'e')
+        self.tm('split-window', 'cat', ';', 'resize-pane', '-Z')
+        self.assertTrue(self.fmt().endswith('bg=cyan'))  # manual override
+        self.tm('copy-mode')
+        self.assertTrue(self.fmt().endswith('bg=#4c1844'))
+
+    def test_light_theme_tint(self):
+        theme = Path(self.env['HOME']) / 'light.theme'
+        theme.write_text('th_bg="#ffffff"; th_fg="#202020"; th_prefix="#0066cc"\n')
+        self.tm('set', '-g', '@tubular_theme', str(theme), ';',
+                'set', '-g', '@tubular_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_normal_pane_tint', 'off', ';',
+                'set', '-gu', '@tubular_normal_pane_bg', ';',
+                'set', '-gu', '@tubular_prefix_pane_fg')
+        self.reload()
+        normal = 'fg=#202020,bg=#ffffff'
+        self.assertEqual(self.fmt(), normal)
+        self.press(b'\x01')
+        self.assertEqual(self.fmt(), normal + ',bg=#f5f9fd')
+        self.press(b'!')
+        self.assertEqual(self.fmt(), normal)
+
+    def test_table_tint_opt_in(self):
+        self.tm('set', '-g', '@tubular_bg', '#000000', ';',
+                'set', '-g', '@tubular_size_color', '#ffffff', ';',
+                'set', '-g', '@tubular_size_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_move_pane_tint', 'on', ';',
+                'set', '-gu', '@tubular_size_pane_bg', ';',
+                'set', '-gu', '@tubular_move_pane_bg')
+        self.reload()
+        self.press(b'\x17')  # named red can't be mixed
+        self.assertTrue(self.fmt().endswith('bg=black,fg=yellow'))
+        self.press(b'r')
+        self.assertTrue(self.fmt().endswith('fg=red,bg=#0a0a0a'))
+        self.press(b'e')
+        self.tm('set', '-g', '@tubular_pane_bg', 'off')
+        self.reload()
+        self.press(b'\x17')
+        self.press(b'r')
+        self.assertNotIn('bg=', self.fmt())
+
     def test_shared_pane_and_rapid_reentry(self):
         b = self.attach('one')
         self.press(b'\x17')
