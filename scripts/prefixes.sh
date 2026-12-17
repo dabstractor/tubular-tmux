@@ -2,9 +2,46 @@
 # Sourced by tubular.tmux. tmux remembers the active table, not which key
 # entered it, so each independently colored prefix needs a distinct table.
 
+# Compile one style for either a root leader or an existing table. Only
+# leaders go into prefix_keys/prefix_tables (the binding ownership lists).
+__tubular_add_style() {
+  local table=$1 name=$2 key=$3 color=$4 fg=$5 bold pane_fg pane_color match suffix=''
+  local opt="@tubular_${name}"
+  if [[ ! $table =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || $table == root ||
+        ! $name =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || " $registered " == *" $table "* ]]; then
+    tmux display-message "tubular: expected a unique non-root table and style name: $table:$name"
+    return 1
+  fi
+  registered+=" $table"
+  [[ -n $color ]] || color=$(get_tmux_option "${opt}_color" "$prefix_color")
+  [[ -n $fg ]] || fg=$(get_tmux_option "${opt}_status_fg" "$prefix_fg")
+  bold=$(get_tmux_option "${opt}_extra_bold" "$prefix_extra_bold")
+  if [[ $bold != 0 && $bold != 1 ]]; then
+    tmux display-message "tubular: expected 0 or 1 in ${opt}_extra_bold"
+    return 1
+  fi
+  # Flat, mutually exclusive expressions avoid tmux's format nesting limit.
+  match="#{==:#{client_key_table},$table}"
+  names+="#{?$match,$table,}"
+  labels+="#{?$match,$key,}"
+  colors+="#{?$match,$color,}"
+  foregrounds+="#{?$match,$fg,}"
+  fills+="#{?$match,$bold,}"
+
+  # An omitted channel leaves the live base style visible underneath.
+  pane_fg=$(get_tmux_option "${opt}_pane_fg" "$prefix_pane_fg")
+  pane_color=$(__tubular_pane_background "$name" "$color" '' "$prefix_pane_bg")
+  [[ -n $pane_fg ]] && suffix+="#,fg=$pane_fg"
+  [[ -n $pane_color && $pane_bg != off ]] && suffix+="#,bg=$pane_color"
+  if [[ -n $suffix ]]; then
+    overrides+="#{?#{==:#{E:@_tubular_pane_table},$table},$suffix,}"
+  fi
+}
+
 __tubular_compile_prefixes() {
-  local legacy keys key table color fg extra match
-  local names='' labels='' colors='' foregrounds=''
+  local legacy keys key table color fg extra spec registered=''
+  local names='' labels='' colors='' foregrounds='' fills='' overrides=''
+  local tables=()
   legacy=$(get_tmux_option @tubular_prefix_key '')
   keys=$(get_tmux_option @tubular_prefixes '')
   read -r -a prefix_keys <<< "$keys"
@@ -13,18 +50,12 @@ __tubular_compile_prefixes() {
     read -r table color fg extra <<< "$(get_tmux_option "@tubular_prefix_$key" '')"
     # Table names go into both a tmux command and a format. Never interpolate
     # arbitrary input there. Validate the entire map before changing bindings.
-    if [[ ! $table =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || $table == root ||
-          $key == Any || -n $extra || " ${prefix_tables[*]} " == *" $table "* ]]; then
+    if [[ $key == Any || -n $extra ]]; then
       tmux display-message "tubular: expected a unique non-root table [color [fg]] in @tubular_prefix_$key"
       return 1
     fi
+    __tubular_add_style "$table" "$table" "$key" "$color" "$fg" || return 1
     prefix_tables+=("$table")
-    # Flat, mutually exclusive expressions avoid tmux's format nesting limit.
-    match="#{==:#{client_key_table},$table}"
-    names+="#{?$match,$table,}"
-    labels+="#{?$match,$key,}"
-    colors+="#{?$match,${color:-$prefix_color},}"
-    foregrounds+="#{?$match,${fg:-$prefix_fg},}"
   done
 
   # Keep the native prefix table and allow existing single-key configs to
@@ -36,12 +67,15 @@ __tubular_compile_prefixes() {
     else
       legacy=''
     fi
-    match='#{==:#{client_key_table},prefix}'
-    names+="#{?$match,prefix,}"
-    labels+="#{?$match,$legacy,}"
-    colors+="#{?$match,$prefix_color,}"
-    foregrounds+="#{?$match,$prefix_fg,}"
+    __tubular_add_style prefix prefix "$legacy" '' '' || return 1
   fi
+  read -r -a tables <<< "$(get_tmux_option @tubular_tables '')"
+  for spec in "${tables[@]}"; do
+    __tubular_add_style "${spec%%:*}" "${spec#*:}" '' '' '' || return 1
+  done
+  tmux set-option -g @_tubular_pane_override "$overrides"
+  tmux set-option -g @_tubular_prefix_fill "$fills"
+  prefix_fill_live='#{E:@_tubular_prefix_fill}'
   tmux set-option -g @tubular_prefix_name "$names"
   tmux set-option -g @tubular_active_prefix_key "$labels"
   tmux set-option -g @_tubular_prefix_bg_live "$colors"

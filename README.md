@@ -61,7 +61,7 @@ their text unless you ask tubular to manage them too (see *Quick start*).
 
 ## Requirements
 
-- tmux 3.0+
+- tmux 3.0+ for basic styling. The table callbacks and automatic pane restoration below target tmux 3.8+ (`L/tr:` client loop and delayed `run-shell -C`).
 - bash (macOS's bash 3.2 is fine)
 - a [Nerd Font](https://www.nerdfonts.com/) for the default icons (optional)
 
@@ -427,7 +427,73 @@ set -g @tubular_zoom_pane_bg   "#1f1f28"  # zoomed     (default: @tubular_bg)
 set -g @tubular_zoom_pane_fg   "#dcd7ba"  # zoomed     (default: @tubular_fg)
 ```
 
-Priority when more than one applies: **prefix > copy > zoom > normal.**
+Priority: **prefix/table > copy > zoom > custom state > normal.**
+
+For a custom state, set `@tubular_state_color` to a tmux format that returns
+an accent color when active and an empty string otherwise. It colors the bar
+and active border, respecting the border's usual thickness. It doesn't change
+key tables or pane interiors.
+
+```tmux
+set -g @tubular_state_color '#{?@recording,#e08083,}'
+```
+
+### Styling key tables
+
+Set these options before loading Tubular. Register existing tables with
+`@tubular_tables` (space-separated `table` or `table:style` entries). This
+**doesn't bind any keys** or change repeat behavior. For example:
+
+```tmux
+set -g @tubular_tables 'resize-repeat:resize quit'
+set -g @tubular_resize_color      '#ffa066'  # status bg and active border
+set -g @tubular_resize_status_fg  '#1f1f28'  # status text
+set -g @tubular_resize_extra_bold '1'        # filled border; 0 = line
+set -g @tubular_resize_pane_fg    '#ffe4cc'  # default pane text
+set -g @tubular_resize_pane_bg    '#30241e'  # focused pane background
+set -g @tubular_quit_color        '#e08083'
+set -g @tubular_quit_extra_bold   '0'
+
+# Ordinary prefix, and defaults for tables without their own overrides:
+set -g @tubular_prefix_pane_bg '#302938'
+set -g @tubular_prefix_pane_fg '#f0e2ec'
+```
+
+For a **new leader**, use `@tubular_prefixes` instead. Its table name is
+also its style name. Don't register the same table twice. Names may contain
+letters, digits, underscores and hyphens; don't start with a hyphen or use
+`root`. The optional inline `color` and `status_fg` take precedence:
+
+```tmux
+set -g @tubular_prefixes 'C-w'
+set -g @tubular_prefix_C-w 'move #8db9cd black'
+set -g @tubular_move_pane_bg '#1b2932'
+bind -T move n next-window
+```
+
+Each omitted field inherits the corresponding prefix setting (status text
+falls back to `@tubular_prefix_fg`). Unset prefix pane channels retain the
+underlying copy, zoom or normal color. Explicit application colors still win.
+`{{prefix_name}}` shows the active table and `{{prefix_key}}` its leader, if any.
+
+#### Refresh or end a table
+
+Tubular's own leaders refresh automatically. For your own bindings use
+**`run-shell -C '#{@tubular_refresh}'`** after switching tables, or before a
+blocking command such as a prompt that would otherwise delay the repaint.
+This reads the current table; it never cancels a repeat. To explicitly leave
+an active table and repaint in one step, use **`@tubular_end`** instead:
+
+```tmux
+bind -T prefix r switch-client -T resize-repeat \; run-shell -C '#{@tubular_refresh}'
+bind -r -T resize-repeat h resize-pane -L 2
+bind -r -T resize-repeat Escape run-shell -C '#{@tubular_end}'
+```
+
+Both callbacks run native tmux commands, not shell scripts. Plain
+`refresh-client` (including `refresh-client -t CLIENT` from a helper) uses
+that same hook. Don't schedule a delayed `@tubular_end`: it could cancel a
+newer table. Tubular follows the actual repeat timeout automatically.
 
 ### Background & foreground palette
 
@@ -522,18 +588,40 @@ The focused pane also reacts to the mode, recoloring its interior per mode:
 **copy** dims the bg to `@tubular_copy_pane_bg` and brightens the text to
 `@tubular_copy_pane_fg`, **zoom** uses `@tubular_zoom_pane_*`, and **normal**
 uses `@tubular_normal_pane_*`. All default to the themed look; set any to
-override. Priority is copy > zoom > normal.
+override. Prefix/table overrides sit above copy > zoom > normal.
 
-> **Why there is no prefix pane color.** `window-active-style` caches its format
-> at set-time and is never re-evaluated on redraw, so the plugin re-applies it
-> on each mode change (copy via a `pane-mode-changed` hook, zoom via
-> `window-layout-changed`). Prefix can't be done this way: `client_prefix` is
-> per-client, but the pane interior is shared across clients, so a
-> `#{?client_prefix,…}` in `window-active-style` stores but never paints. A
-> key-binding swap paints on press but can't be restored reliably — there's no
-> hook that fires on prefix-table exit, and bound prefix commands bypass the
-> `Any` fallback, so the color sticks. The prefix **border and status bar** do
-> recolor (their styles are dynamic); the pane interior does not, by design.
+#### Automatic pane tints
+
+Instead of setting pane backgrounds by hand, blend `@tubular_bg` toward each
+mode's border color. Tubular mixes RGB channels once at load time. The global
+switch defaults to `off`; each mode or table style can opt in or out separately.
+
+```tmux
+set -g @tubular_pane_tint on
+set -g @tubular_pane_tint_percent 4  # default 4; 0 = base, 100 = border
+set -g @tubular_normal_pane_tint off  # keep the resting background unchanged
+set -g @tubular_tables 'resize-repeat:resize quit'
+set -g @tubular_resize_color '#ffa066'  # also supplies the resize tint
+set -g @tubular_quit_pane_tint off      # keep the underlying pane background
+```
+
+Use `@tubular_<style>_pane_tint` with `normal` (active border), `copy`, `zoom`,
+`prefix`, or a registered style name. Each switch inherits the global setting.
+Manual `*_pane_bg` colors, including an inherited `@tubular_prefix_pane_bg`,
+take precedence; unset them with `set -gu` when switching to automatic tints.
+Both colors must be `#RRGGBB`; otherwise the usual untinted defaults apply.
+Client-specific `@tubular_state_color` doesn't affect shared pane backgrounds.
+
+`window-active-style` is cached. Tubular re-applies its template on mode
+and layout changes and when the set of held tables changes. While a registered
+table is active, a native tmux timer checks every 50 ms for exits without a
+hook (including bound keys and repeat expiry). It stops when no table is held.
+Restoration evaluates the **current** mode, not the colors at entry.
+
+The bar and borders are per client. Pane interiors are shared: if clients
+hold different tables on the same pane, the most recently active holder wins.
+When it leaves, the next holder's style takes over. Other panes don't inherit
+that override. `@tubular_pane_bg off` suppresses table backgrounds too.
 
 If you run your terminal with **transparency** or a **background image**, three
 modes are available via `@tubular_pane_bg`:
@@ -560,10 +648,10 @@ competing for attention.
 
 ### Mode highlighting
 
-Tubular detects the active window's state on every redraw from inside the
-format strings themselves, with no shell and no cached state:
+The bar and borders read the active window's state on every redraw with
+no shell and no cached state:
 
-- **prefix**: `client_prefix`
+- **prefix**: `client_key_table` matches `prefix` or a registered table
 - **copy**: `#{==:#{W:#{?window_active,#{pane_in_mode},}},1}` (scans the window list so any tab being rendered can read the _active_ window's mode)
 - **zoom**: `#{m:*Z*,#{W:#{?window_active,#{window_flags},}}}`
 

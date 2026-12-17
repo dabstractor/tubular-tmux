@@ -3,8 +3,8 @@
 #
 # Architecture: everything in the render path is a tmux format string that
 # reads live server state (client_key_table, pane_in_mode, window_flags) on every
-# redraw. No shell runs at render time, no state is cached in options, so the
-# bar and borders can never disagree with the actual mode.
+# redraw. The bar and borders don't cache mode state. Pane interiors need a
+# cache invalidation on transitions (scripts/surfaces.sh). No shell at redraw.
 #
 # Prefix bindings force a full client
 # repaint (refresh-client) on prefix entry/exit, because tmux redraws the
@@ -181,13 +181,12 @@ active_color=$(get_tmux_option "@tubular_active_color" "$th_active")
 
 # Mode-specific foreground colors (default to @tubular_bg)
 prefix_fg=$(get_tmux_option "@tubular_prefix_fg" "$bg")
+prefix_fg=$(get_tmux_option "@tubular_prefix_status_fg" "$prefix_fg")
 zoom_fg=$(get_tmux_option "@tubular_zoom_fg" "$bg")
 copy_fg=$(get_tmux_option "@tubular_copy_fg" "$bg")
 
 # Per-mode PANE interior colors. The focused pane recolors in each mode
-# (normal / copy / prefix / zoom), kept live by re-setting window-active-style
-# on every mode change (pane-mode-changed + window-layout-changed hooks — see
-# below) since that style caches its format at set-time. Distinct from the
+# (normal / copy / prefix / zoom). Distinct from the
 # status-bar mode colors above: @tubular_*_color / @tubular_*_fg paint the BAR;
 # these paint the pane you read on. Defaults preserve the built-in look; set any
 # pair to override.
@@ -195,8 +194,9 @@ copy_fg=$(get_tmux_option "@tubular_copy_fg" "$bg")
 #   copy   -> the theme's copy_pane_bg (a subtle dim: bg_max nudged down) /
 #             @tubular_fg_focus (brighter)
 #   zoom   -> @tubular_bg / @tubular_fg
-# Prefix has no pane color — client_prefix is per-client, but the pane interior
-# is shared; see the window-active-style comment.
+# Prefix/table overrides are opt-in, per channel, over the current mode.
+prefix_pane_bg=$(get_tmux_option "@tubular_prefix_pane_bg" "")
+prefix_pane_fg=$(get_tmux_option "@tubular_prefix_pane_fg" "")
 copy_pane_bg=$(get_tmux_option "@tubular_copy_pane_bg" "$th_copy_pane_bg")
 copy_pane_fg=$(get_tmux_option "@tubular_copy_pane_fg" "$fg_focus")
 normal_pane_bg=$(get_tmux_option "@tubular_normal_pane_bg" "$bg")
@@ -269,10 +269,17 @@ copy_extra_bold=$(get_tmux_option "@tubular_copy_extra_bold" "$th_copy_xb")
 copy_live='#{==:#{W:#{?window_active,#{pane_in_mode},}},1}'
 zoom_live='#{m:*Z*,#{W:#{?window_active,#{window_flags},}}}'
 
-# Priority: prefix > copy > zoom > normal
-mode_bg="#{?client_prefix,$prefix_color,#{?$copy_live,$copy_color,#{?$zoom_live,$zoom_color,$bg_max}}}"
-mode_fg="#{?client_prefix,$prefix_fg,#{?$copy_live,$copy_fg,#{?$zoom_live,$zoom_fg,$neutral_visible}}}"
-any_mode="#{?client_prefix,1,#{?$copy_live,1,#{?$zoom_live,1,}}}"
+# Compile the key -> table -> palette map once, not on each repaint.
+# shellcheck source=scripts/prefixes.sh
+. "$__TUBULAR_DIR/scripts/prefixes.sh"
+__tubular_compile_prefixes || exit 1
+
+# The user's format returns a color or nothing. Apply it only in normal mode,
+# below prefix/table > copy > zoom, on both the bar and the active border.
+state_color='#{E:@tubular_state_color}'
+mode_bg="#{?$prefix_live,$prefix_bg_live,#{?$copy_live,$copy_color,#{?$zoom_live,$zoom_color,#{?$state_color,$state_color,$bg_max}}}}"
+mode_fg="#{?$prefix_live,$prefix_fg_live,#{?$copy_live,$copy_fg,#{?$zoom_live,$zoom_fg,#{?$state_color,$bg_max,$neutral_visible}}}}"
+any_mode="#{?$prefix_live,1,#{?$copy_live,1,#{?$zoom_live,1,$state_color}}}"
 
 # Current-window pill: inverted in any mode (dark pill, mode-colored text),
 # accent-colored pill with dark text in normal mode.
@@ -362,34 +369,16 @@ tmux set-window-option -g mode-style "fg=$copy_fg,bg=$copy_color,bold"
 #   on     -> every pane painted (active = @tubular_bg, inactive = @tubular_bg_max)
 #   active -> only the focused pane painted; inactive panes stay transparent
 #   off    -> no pane painted; full transparency
-# The active pane reacts to the mode like the status bar and borders — BUT
-# window-active-style is the one style tmux does NOT re-evaluate per redraw:
-# it caches the format at the moment the option is SET, so the conditionals
-# below would otherwise freeze at whatever the mode was at load. status-style
-# and pane-active-border-style are dynamic; window-active-style is not. To
-# keep it live we re-set this option on every mode change (pane-mode-changed
-# hook + the prefix key bindings, both installed later), reusing this same
-# template, expanded against the live palette + mode at fire time.
-# copy / zoom / normal are driven by pane_in_mode / window_zoomed_flag here,
-# re-applied by the pane-mode-changed + window-layout-changed hooks (the mode
-# change itself redraws the pane, picking up the new template).
-#   copy mode -> @tubular_copy_pane_*   (darker bg, brighter fg)
-#   zoom      -> @tubular_zoom_pane_*
-#   normal    -> @tubular_normal_pane_*
-# Prefix is intentionally NOT here: client_prefix is PER-CLIENT, but the pane
-# interior is shared across clients, so a #{?client_prefix,...} in
-# window-active-style stores but never paints. Pair that with the set-time
-# caching (no re-eval on redraw) and the absence of any hook that fires on
-# prefix-table exit, and a binding-based swap can't be restored reliably
-# (bound prefix commands bypass it; the color sticks). So the pane interior
-# does not react to prefix — the border and status bar do (dynamic styles).
+# This base is always live underneath the optional prefix/table overrides.
 active_style_tmpl="fg=#{?pane_in_mode,#{@_tubular_copy_pane_fg},#{?window_zoomed_flag,#{@_tubular_zoom_pane_fg},#{@_tubular_normal_pane_fg}}}"
 [ "$pane_bg" != "off" ] && active_style_tmpl="$active_style_tmpl,bg=#{?pane_in_mode,#{@_tubular_copy_pane_bg},#{?window_zoomed_flag,#{@_tubular_zoom_pane_bg},#{@_tubular_normal_pane_bg}}}"
 case "$pane_bg" in
   on) tmux set-option -g window-style "fg=$neutral_visible,bg=$bg_max" ;;
   *)  tmux set-option -g window-style "fg=$neutral_visible" ;;
 esac
-tmux set-option -g window-active-style "$active_style_tmpl"
+# shellcheck source=scripts/surfaces.sh
+. "$__TUBULAR_DIR/scripts/surfaces.sh"
+__tubular_install_surfaces "$active_style_tmpl" || exit 1
 
 # ---------------------------------------------------------------------------
 # Pane Borders
@@ -397,16 +386,19 @@ tmux set-option -g window-active-style "$active_style_tmpl"
 # extra_bold=1 paints the border background with the border color (a thick
 # solid band); otherwise the background stays dark. Baked here at load time.
 [ "$normal_extra_bold" = "1" ] && normal_border_bg="$neutral_hidden" || normal_border_bg="$bg_max"
-[ "$prefix_extra_bold" = "1" ] && prefix_border_bg="$prefix_bg_live" || prefix_border_bg="$bg_max"
+prefix_border_bg="#{?$prefix_fill_live,$prefix_bg_live,$bg_max}"
 [ "$copy_extra_bold" = "1" ] && copy_border_bg="$copy_color" || copy_border_bg="$bg_max"
-[ "$active_extra_bold" = "1" ] && active_border_bg="$active_color" || active_border_bg="$bg_max"
+active_border_fg="#{?$state_color,$state_color,$active_color}"
+[ "$active_extra_bold" = "1" ] && active_border_bg="$active_border_fg" || active_border_bg="$bg_max"
 [ "$active_extra_bold" = "1" ] && zoom_border_bg="$zoom_color" || zoom_border_bg="$bg_max"
 
 pane_border_fg="#{?$prefix_live,$bg_min,$neutral_hidden}"
-border_fg="#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_color}}"
+border_fg="#{?pane_in_mode,$copy_color,#{?window_zoomed_flag,$zoom_color,$active_border_fg}}"
 border_bg="#{?pane_in_mode,$copy_border_bg,#{?window_zoomed_flag,$zoom_border_bg,$active_border_bg}}"
 border_fill="#{?pane_in_mode,$copy_extra_bold,$active_extra_bold}"
 
+active_pane_border_fg="#{?$prefix_live,$prefix_bg_live,$border_fg}"
+active_pane_border_bg="#{?$prefix_live,$prefix_border_bg,$border_bg}"
 
 tmux set-option -g pane-border-lines "$normal_border_lines"
 tmux set-option -g pane-border-style "fg=$pane_border_fg,bg=$normal_border_bg"
@@ -414,7 +406,7 @@ tmux set-option -g pane-border-style "fg=$pane_border_fg,bg=$normal_border_bg"
 # and window_zoomed_flag are direct here (no window-list scan needed).
 tmux set-option -g pane-active-border-style "fg=$active_pane_border_fg,bg=$active_pane_border_bg"
 # Reverse an active title only when this mode fills (extra-bolds) its border.
-active_pane_title_reverse="#{?$prefix_live,$prefix_extra_bold,$border_fill}"
+active_pane_title_reverse="#{?$prefix_live,$prefix_fill_live,$border_fill}"
 pane_title_reverse="#{?pane_active,$active_pane_title_reverse,0}"
 active_pane_title_style="#[fg=$active_pane_border_fg]#[bg=$bg_max]"
 
@@ -494,18 +486,8 @@ tmux set-option -gu @left-section 2>/dev/null
 tmux set-option -gu @right-section 2>/dev/null
 tmux set-option -gu @window-status-bg 2>/dev/null
 tmux set-option -gu @window-status-fg 2>/dev/null
-tmux set-hook -gu pane-mode-changed 2>/dev/null
 
 # ---------------------------------------------------------------------------
 # Prefix Handling
 # ---------------------------------------------------------------------------
 __tubular_bind_prefixes || exit 1
-
-# Re-apply the mode-reactive window-active-style on copy/zoom changes. It
-# caches its format at set-time (no re-eval on redraw), so the option must be
-# re-set when the mode flips: pane-mode-changed covers copy, window-layout-changed
-# covers zoom (it fires on the zoom toggle). Prefix is deliberately not handled
-# here — see the window-active-style comment for why it can't be done reliably.
-# Pure tmux, no shell at render.
-tmux set-hook -g pane-mode-changed "set-option -g window-active-style \"$active_style_tmpl\""
-tmux set-hook -g window-layout-changed "set-option -g window-active-style \"$active_style_tmpl\""
