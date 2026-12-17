@@ -431,8 +431,9 @@ Priority: **prefix/table > copy > zoom > custom state > normal.**
 
 For a custom state, set `@tubular_state_color` to a tmux format that returns
 an accent color when active and an empty string otherwise. It colors the bar
-and active border, respecting the border's usual thickness. It doesn't change
-key tables or pane interiors.
+and active border, respecting the border's usual thickness. With automatic
+pane tints enabled, the focused pane follows the same color. No key table
+or separate pane color is needed.
 
 ```tmux
 set -g @tubular_state_color '#{?@recording,#e08083,}'
@@ -588,7 +589,7 @@ The focused pane also reacts to the mode, recoloring its interior per mode:
 **copy** dims the bg to `@tubular_copy_pane_bg` and brightens the text to
 `@tubular_copy_pane_fg`, **zoom** uses `@tubular_zoom_pane_*`, and **normal**
 uses `@tubular_normal_pane_*`. All default to the themed look; set any to
-override. Prefix/table overrides sit above copy > zoom > normal.
+override. Prefix/table overrides sit above copy > zoom > custom state > normal.
 
 #### Automatic pane tints
 
@@ -610,17 +611,24 @@ Optional adjustments:
 set -g @tubular_pane_tint_percent 6  # stronger; 0 = base, 100 = border
 set -g @tubular_normal_pane_tint off  # keep the resting background unchanged
 set -g @tubular_resize_pane_tint off  # skip resize-repeat:resize only
+set -g @tubular_state_pane_tint off   # keep custom states on bar and border only
 ```
 
 Tinting defaults to `off`. To tint only one table, leave it off globally and
 set that style's switch to `on`, e.g. `set -g @tubular_resize_pane_tint on`.
 
 Use `@tubular_<style>_pane_tint` with `normal` (active border), `copy`, `zoom`,
-`prefix`, or a registered style name. Each switch inherits the global setting.
+`state` (custom state), `prefix`, or a registered style name. Each switch
+inherits the global setting.
 Manual `*_pane_bg` colors, including an inherited `@tubular_prefix_pane_bg`,
 take precedence; unset them with `set -gu` when switching to automatic tints.
 Both colors must be `#RRGGBB`; otherwise the usual untinted defaults apply.
-Client-specific `@tubular_state_color` doesn't affect shared pane backgrounds.
+
+Custom states use the same blend percentage even when normal tinting is off.
+Tubular tracks `@tubular_state_color` on option changes, client refreshes and
+pane switches. If a helper changes state outside those events, have it call
+`refresh-client`. To use one fixed background instead of blending, set
+`@tubular_state_pane_bg`.
 
 #### Pane updates and transparency
 
@@ -632,8 +640,9 @@ Restoration evaluates the **current** mode, not the colors at entry.
 
 The bar and borders are per client. Pane interiors are shared: if clients
 hold different tables on the same pane, the most recently active holder wins.
-When it leaves, the next holder's style takes over. Other panes don't inherit
-that override. `@tubular_pane_bg off` suppresses table backgrounds too.
+The same rule applies to clients with a custom state. When a client leaves,
+the next holder's style takes over. Other panes don't inherit that override.
+`@tubular_pane_bg off` suppresses all pane backgrounds.
 
 If you run your terminal with **transparency** or a **background image**, three
 modes are available via `@tubular_pane_bg`:

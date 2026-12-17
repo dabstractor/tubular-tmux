@@ -1,5 +1,64 @@
 #!/usr/bin/env bash
 # Sourced by tubular.tmux. Only tmux commands run on keypress or timeout.
+
+# A live color isn't known at load time. Precompute the 256 possible results
+# for each channel. tmux reads a byte from the pane's last matching record,
+# takes the first 2*(byte+1) digits of the lookup, then keeps the last two.
+__tubular_state_lookup() {
+  local i channel byte source offset
+  printf '##'  # literal hash before the three hex pairs in the tmux format
+  for i in 1 2 3; do
+    channel=$((16#${bg:2*i-1:2}))
+    tmux set-option -g "@_tubular_mix_$i" "$(
+      for ((byte=0; byte<256; byte++)); do
+        __tubular_mix_channel "$channel" "$byte"
+      done
+    )" || return 1
+    source='#{s/^.*#{pane_id}=.(..)(..)(..) .*$/\'"$i"'/:@_tubular_states}'
+    offset="#{e|*:2,#{e|+:0x$source,1}}"
+    printf '%s' "#{=-2:#{=/$offset/:@_tubular_mix_$i}}"
+  done
+}
+
+__tubular_install_state_surface() {
+  local enabled state_bg record view sync hook
+  local hooks=(after-set-option after-refresh-client client-attached client-detached
+               client-session-changed client-active session-window-changed
+               window-pane-changed window-layout-changed pane-mode-changed)
+  normal_bg_live='#{@_tubular_normal_pane_bg}'
+  enabled=$(get_tmux_option @tubular_state_pane_tint "$pane_tint")
+  state_bg=$(get_tmux_option @tubular_state_pane_bg '')
+  if [[ $pane_bg == off || ( -z $state_bg && ( $enabled != on || ! $bg =~ ^#[[:xdigit:]]{6}$ ) ) ]]; then
+    # Only remove hooks on a server where this feature was installed.
+    __tubular_is_set @_tubular_state_view || return 0
+    for hook in "${hooks[@]}"; do
+      tmux set-hook -gu "${hook}[8473]"
+    done
+    tmux set-option -gu @_tubular_state_view
+    tmux set-option -gu @_tubular_states
+    return 0
+  fi
+
+  # Snapshot only pane IDs and validated RGB, never arbitrary format output.
+  # The most recently active client with a state wins on a shared pane. Keep
+  # this separate from held tables: a persistent state needs no repeat timer.
+  if [[ -n $state_bg ]]; then
+    record='#{?#{E:@tubular_state_color},#{pane_id}=1 ,}'
+  else
+    state_bg=$(__tubular_state_lookup) || return 1
+    record='#{?#{m/r:^#[[:xdigit:]]{6#}$,#{E:@tubular_state_color}},#{pane_id}=#{E:@tubular_state_color} ,}'
+  fi
+  view='#{L/tr:#{S:#{?#{==:#{session_name},#{client_session}},'"$record"',}}}'
+  tmux set-option -g @_tubular_state_view "$view"
+  tmux set-option -g @_tubular_state_bg "$state_bg"
+  normal_bg_live='#{?#{m:*#{pane_id}=*,#{@_tubular_states}},#{E:@_tubular_state_bg},#{@_tubular_normal_pane_bg}}'
+  sync='if-shell -F "#{!=:#{E:@_tubular_state_view},#{@_tubular_states}}" { set-option -gF @_tubular_states "#{E:@_tubular_state_view}" ; set-option -g window-active-style "#{E:@_tubular_surface}" }'
+  for hook in "${hooks[@]}"; do
+    tmux set-hook -g "${hook}[8473]" "$sync" || return 1
+  done
+  tmux set-option -gF @_tubular_states '#{E:@_tubular_state_view}'
+}
+
 __tubular_install_surfaces() {
   local base=$1 repaint view sync delay tick refresh hook old
   # Ordinary refresh-client (including refresh-client -t from a helper) and

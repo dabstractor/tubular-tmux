@@ -194,8 +194,13 @@ if [[ ! $tint_percent =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
   tint_percent=8
 fi
 
+# Used for both fixed colors and the live state color's channel lookup tables.
+__tubular_mix_channel() {
+  printf '%02x' "$(( ($1 * (100 - tint_percent) + $2 * tint_percent + 50) / 100 ))"
+}
+
 __tubular_pane_background() {
-  local style=$1 accent=$2 fallback=$3 inherited=${4-} manual enabled i base target
+  local style=$1 accent=$2 fallback=$3 inherited=${4-} manual enabled i
   manual=$(get_tmux_option "@tubular_${style}_pane_bg" "$inherited")
   if [[ -n $manual ]]; then
     printf '%s' "$manual"
@@ -208,9 +213,7 @@ __tubular_pane_background() {
   fi
   printf '#'
   for i in 1 3 5; do
-    base=$((16#${bg:i:2}))
-    target=$((16#${accent:i:2}))
-    printf '%02x' "$(( (base * (100 - tint_percent) + target * tint_percent + 50) / 100 ))"
+    __tubular_mix_channel "$((16#${bg:i:2}))" "$((16#${accent:i:2}))"
   done
 }
 
@@ -390,14 +393,15 @@ tmux set-window-option -g mode-style "fg=$copy_fg,bg=$copy_color,bold"
 #   active -> only the focused pane painted; inactive panes stay transparent
 #   off    -> no pane painted; full transparency
 # This base is always live underneath the optional prefix/table overrides.
+# shellcheck source=scripts/surfaces.sh
+. "$__TUBULAR_DIR/scripts/surfaces.sh"
+__tubular_install_state_surface || exit 1
 active_style_tmpl="fg=#{?pane_in_mode,#{@_tubular_copy_pane_fg},#{?window_zoomed_flag,#{@_tubular_zoom_pane_fg},#{@_tubular_normal_pane_fg}}}"
-[ "$pane_bg" != "off" ] && active_style_tmpl="$active_style_tmpl,bg=#{?pane_in_mode,#{@_tubular_copy_pane_bg},#{?window_zoomed_flag,#{@_tubular_zoom_pane_bg},#{@_tubular_normal_pane_bg}}}"
+[ "$pane_bg" != "off" ] && active_style_tmpl="$active_style_tmpl,bg=#{?pane_in_mode,#{@_tubular_copy_pane_bg},#{?window_zoomed_flag,#{@_tubular_zoom_pane_bg},$normal_bg_live}}"
 case "$pane_bg" in
   on) tmux set-option -g window-style "fg=$neutral_visible,bg=$bg_max" ;;
   *)  tmux set-option -g window-style "fg=$neutral_visible" ;;
 esac
-# shellcheck source=scripts/surfaces.sh
-. "$__TUBULAR_DIR/scripts/surfaces.sh"
 __tubular_install_surfaces "$active_style_tmpl" || exit 1
 
 # ---------------------------------------------------------------------------

@@ -186,6 +186,80 @@ class Surfaces(unittest.TestCase):
         self.press(b'r')
         self.assertNotIn('bg=', self.fmt())
 
+    def test_live_state_tint_and_priority(self):
+        self.tm('set', '-g', '@tubular_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_normal_pane_tint', 'off', ';',
+                'set', '-g', '@tubular_pane_tint_percent', '50', ';',
+                'set', '-g', '@tubular_bg', '#000000', ';',
+                'set', '-g', '@tubular_state_color', '#{@accent}')
+        self.reload()
+        normal = self.fmt()
+        self.read(self.a, .1)
+        self.tm('set', '-g', '@accent', '#00ffff')
+        self.assertIn(b'\x1b[48;5;30m', self.read(self.a, .12))  # real pane repaint
+        self.assertTrue(self.fmt().endswith('bg=#008080'))
+        self.assertEqual(self.tm('show', '-gqv', '@_tubular_watching'), '')
+        self.press(b'\x17')
+        self.assertTrue(self.fmt().endswith('bg=green'))
+        self.tm('set', '-g', '@accent', '#A01E0b')
+        self.press(b'!')
+        self.assertTrue(self.fmt().endswith('bg=#500f06'))
+        self.tm('split-window', 'cat', ';', 'resize-pane', '-Z')
+        self.assertTrue(self.fmt().endswith('bg=cyan'))
+        self.tm('copy-mode')
+        self.assertTrue(self.fmt().endswith('bg=magenta'))
+        self.tm('send-keys', '-X', 'cancel', ';', 'resize-pane', '-Z')
+        self.assertTrue(self.fmt().endswith('bg=#500f06'))
+        self.tm('set', '-gu', '@accent')
+        self.assertEqual(self.fmt(), normal)
+
+    def test_state_tint_options(self):
+        self.tm('set', '-g', '@tubular_bg', '#ffffff', ';',
+                'set', '-g', '@tubular_state_color', '#0066cc')
+        self.reload()
+        normal = self.fmt()
+        self.assertTrue(normal.endswith('bg=black'))
+        self.tm('set', '-g', '@tubular_state_pane_tint', 'on')
+        self.reload()
+        self.assertTrue(self.fmt().endswith('bg=#f5f9fd'))
+        self.tm('set', '-g', '@tubular_state_color', 'blue')
+        self.assertEqual(self.fmt(), normal)
+        self.tm('set', '-g', '@tubular_state_color', '#0066cc', ';',
+                'set', '-g', '@tubular_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_state_pane_tint', 'off')
+        self.reload()
+        self.assertEqual(self.fmt(), normal)
+        self.assertEqual(self.fmt('#{E:@tubular_mode_bg}'), '#0066cc')
+        self.tm('set', '-g', '@tubular_state_pane_bg', 'green')
+        self.reload()
+        self.assertTrue(self.fmt().endswith('bg=green'))
+        self.tm('set', '-g', '@tubular_pane_bg', 'off')
+        self.reload()
+        self.assertNotIn('bg=', self.fmt())
+
+    def test_state_follows_client(self):
+        pid, client = self.fmt('#{client_pid} #{client_name}').split()
+        self.tm('set', '-g', '@tubular_state_pane_tint', 'on', ';',
+                'set', '-g', '@tubular_pane_tint_percent', '100', ';',
+                'set', '-g', '@tubular_state_color',
+                '#{?#{m:*:#{client_pid}:*,#{@owners}},#abcd00,}', ';',
+                'set', '-g', '@owners', ':' + pid + ':')
+        self.reload()
+        self.tm('new-session', '-ds', 'two', 'cat')
+        self.attach('two')
+        self.assertTrue(self.fmt().endswith('bg=#abcd00'))
+        self.assertTrue(self.fmt(target='two:').endswith('bg=black'))
+        self.tm('split-window', '-t', 'one:', 'cat')
+        self.assertTrue(self.fmt().endswith('bg=#abcd00'))
+        self.assertTrue(self.fmt(target='one:.0').endswith('bg=black'))
+        other = self.attach('one')
+        self.assertTrue(self.fmt().endswith('bg=#abcd00'))
+        # Drain redraws so the client can flush its final output and detach.
+        self.read(self.a, .1)
+        self.tm('detach-client', '-t', client)
+        self.read(other, .12)
+        self.assertTrue(self.fmt().endswith('bg=black'))
+
     def test_shared_pane_and_rapid_reentry(self):
         b = self.attach('one')
         self.press(b'\x17')
