@@ -190,8 +190,8 @@ copy_fg=$(get_tmux_option "@tubular_copy_fg" "$bg")
 pane_tint=$(get_tmux_option @tubular_pane_tint off)
 tint_percent=$(get_tmux_option @tubular_pane_tint_percent 4)
 if [[ ! $tint_percent =~ ^([0-9]|[1-9][0-9]|100)$ ]]; then
-  tmux display-message 'tubular: @tubular_pane_tint_percent must be 0-100; using 4'
-  tint_percent=4
+  tmux display-message 'tubular: @tubular_pane_tint_percent must be 0-100; using 8'
+  tint_percent=8
 fi
 
 __tubular_pane_background() {
